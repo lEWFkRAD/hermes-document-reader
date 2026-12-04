@@ -5,3 +5,4 @@ httpx==0.28.1
 openai==3.37.0
 openpyxl==3.1.5
 pypdfium2==5.14.0
+soupsieve==4.1.4
