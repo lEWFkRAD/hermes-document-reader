@@ -31,18 +31,33 @@ except ImportError:
 MINIMUM_HERMES = (0, 20, 0)
 
 
-def _require_current_hermes() -> None:
+def _detect_hermes_version() -> str:
     try:
-        from hermes_cli import __version__
-    except ImportError as exc:
+        from hermes_cli.version_info import hermes_user_agent
+    except ImportError:
+        hermes_user_agent = None
+    if hermes_user_agent is not None:
+        raw = str(hermes_user_agent("hermes")).strip()
+        _, _, candidate = raw.partition("/")
+        if candidate and re.match(r"^\d+\.\d+\.\d+", candidate):
+            return candidate
+    try:
+        import importlib.metadata as importlib_metadata
+
+        return str(importlib_metadata.version("hermes-agent")).strip()
+    except Exception as exc:
         raise LifecycleError(
             "Hermes Agent 0.20.0 or newer is required; run this through the "
             "selected profile's `hermes ...` command"
         ) from exc
-    match = re.match(r"^(\d+)\.(\d+)\.(\d+)", str(__version__))
+
+
+def _require_current_hermes() -> None:
+    version = _detect_hermes_version()
+    match = re.match(r"^(\d+)\.(\d+)\.(\d+)", version)
     if match is None or tuple(int(part) for part in match.groups()) < MINIMUM_HERMES:
         raise LifecycleError(
-            f"Hermes Agent 0.20.0 or newer is required (found {__version__!s})"
+            f"Hermes Agent 0.20.0 or newer is required (found {version!s})"
         )
 
 

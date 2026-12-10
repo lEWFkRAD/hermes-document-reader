@@ -13,6 +13,7 @@ const RELEASE_CONTRACT_FILES = [
   "CHANGELOG.md",
   "dashboard/manifest.json",
   "desktop-plugin/document-reader/plugin.js",
+  "desktop/plugin.js",
   "install/locks/windows-cpython-311-x86_64.txt",
   "install/locks/windows-cpython-314-x86_64.txt",
   "package-lock.json",

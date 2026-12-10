@@ -1327,7 +1327,7 @@ def test_windows_acl_validator_accepts_split_duplicate_exact_masks(monkeypatch):
     sid = "S-1-5-21-100-200-300-400"
     payload = (
         "D\t4100\t0\t5\n"
-        f"C\t0\t0\t0\t0\t{0x120000}\t{sid}\t0\n"
+        f"C\t0\t0\t0\t0\t{0x130000}\t{sid}\t0\n"
         f"C\t0\t0\t0\t0\t{0x019F}\t{sid}\t0\n"
         f"C\t0\t0\t0\t0\t{0x019F}\t{sid}\t0\n"
         f"C\t0\t0\t0\t0\t{0x1F0000}\tS-1-5-18\t0\n"
@@ -2231,3 +2231,116 @@ def test_legacy_inbox_size_matches_service_upload_boundary(tmp_path):
     with retained_output.open("wb") as handle:
         handle.truncate(lifecycle.MAX_LEGACY_INPUT_BYTES + 1)
     assert lifecycle._legacy_files(legacy, runtime) == [retained_output]
+
+
+def test_windows_user_acl_mask_includes_delete_right():
+    assert profile_runtime.WINDOWS_USER_ACL_MASK == 0x13019F
+    assert profile_runtime.WINDOWS_USER_ACL_MASK & 0x10000 == 0x10000
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native ACL unlink contract")
+def test_private_atomic_write_and_replace_with_native_windows_acl(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        profile_runtime, "_harden_windows_secret_acl", NATIVE_WINDOWS_ACL_HARDENER
+    )
+    monkeypatch.setattr(
+        profile_runtime, "_validate_windows_secret_acl", NATIVE_WINDOWS_ACL_VALIDATOR
+    )
+    target = (tmp_path / "engine.token").resolve()
+    profile_runtime.write_private_single_line(
+        target, "first-secret-value-1234", minimum=16, maximum=2048
+    )
+    assert target.read_text(encoding="utf-8") == "first-secret-value-1234\n"
+    profile_runtime.write_private_single_line(
+        target, "second-secret-value-5678", minimum=16, maximum=2048
+    )
+    assert target.read_text(encoding="utf-8") == "second-secret-value-5678\n"
+    assert list(tmp_path.glob("*.tmp")) == []
+    assert list(tmp_path.glob("*.private-backup")) == []
+    target.unlink()
+    assert not target.exists()
+
+
+def test_windows_task_script_matches_qualified_bare_and_sid_principals():
+    script = (
+        Path(__file__).resolve().parents[1] / "install" / "windows-task.ps1"
+    ).read_text(encoding="utf-8")
+    assert "$currentSid = $currentIdentity.User.Value" in script
+    assert "$taskUser.IndexOf('\\') -lt 0" in script
+    assert "$currentUser.EndsWith('\\' + $taskUser, [StringComparison]::OrdinalIgnoreCase)" in script
+    assert "[string]::Equals($taskUser, $currentSid, [StringComparison]::OrdinalIgnoreCase)" in script
+
+
+@pytest.mark.skipif(os.name != "nt", reason="PowerShell principal matcher check")
+def test_windows_task_principal_matching_rules_via_powershell():
+    probe = r"""
+$cases = @(
+    @{ current = 'MYPC\alice'; sid = 'S-1-5-21-1-2-3-1001'; task = 'MYPC\alice'; expect = $true },
+    @{ current = 'MYPC\alice'; sid = 'S-1-5-21-1-2-3-1001'; task = 'alice'; expect = $true },
+    @{ current = 'MYPC\alice'; sid = 'S-1-5-21-1-2-3-1001'; task = 'ALICE'; expect = $true },
+    @{ current = 'MYPC\alice'; sid = 'S-1-5-21-1-2-3-1001'; task = 'S-1-5-21-1-2-3-1001'; expect = $true },
+    @{ current = 'MYPC\alice'; sid = 'S-1-5-21-1-2-3-1001'; task = 'OTHER\alice'; expect = $false },
+    @{ current = 'MYPC\alice'; sid = 'S-1-5-21-1-2-3-1001'; task = 'bob'; expect = $false },
+    @{ current = 'MYPC\alice'; sid = 'S-1-5-21-1-2-3-1001'; task = ''; expect = $false }
+)
+foreach ($c in $cases) {
+    $currentUser = $c.current
+    $currentSid = $c.sid
+    $taskUser = [string]$c.task
+    $actual = (
+        [string]::Equals($taskUser, $currentUser, [StringComparison]::OrdinalIgnoreCase) -or
+        [string]::Equals($taskUser, $currentSid, [StringComparison]::OrdinalIgnoreCase) -or
+        ($taskUser.Length -gt 0 -and
+         $taskUser.IndexOf('\') -lt 0 -and
+         $currentUser.EndsWith('\' + $taskUser, [StringComparison]::OrdinalIgnoreCase))
+    )
+    if ($actual -ne $c.expect) { throw "mismatch for $($c.task): got $actual" }
+}
+Write-Output 'ok'
+"""
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", probe],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
+def test_cli_hermes_version_check_accepts_olympus_and_rejects_old(monkeypatch):
+    monkeypatch.setattr(cli, "_detect_hermes_version", lambda: "1.0.0")
+    cli._require_current_hermes()
+
+    monkeypatch.setattr(cli, "_detect_hermes_version", lambda: "0.19.9")
+    with pytest.raises(lifecycle.LifecycleError, match="0.20.0 or newer"):
+        cli._require_current_hermes()
+
+
+def test_deploy_desktop_plugin_accepts_unified_package_synced_bytes(tmp_path):
+    runtime = _runtime(tmp_path / "hermes")
+    first = b"// desktop v1\n"
+    second = b"// desktop v2\n"
+    backup1 = runtime.install_dir / "backups" / "b1"
+    backup2 = runtime.install_dir / "backups" / "b2"
+    lifecycle.deploy_desktop_plugin(
+        runtime, first, lifecycle.sha256_bytes(first), "0.1.0-r1", backup1
+    )
+    # Simulate Hermes 1.0 unified package resync updating desktop-plugins/document-reader/plugin.js
+    # alongside .hermes-package.json before `hermes document-reader install` runs.
+    runtime.desktop_plugin.write_bytes(second)
+    (runtime.desktop_dir / ".hermes-package.json").write_text(
+        '{"package":"document-reader"}\n', encoding="utf-8"
+    )
+    receipt = lifecycle.deploy_desktop_plugin(
+        runtime, second, lifecycle.sha256_bytes(second), "0.1.0-r2", backup2
+    )
+    assert receipt["release_id"] == "0.1.0-r2"
+    assert receipt["installed_sha256"] == lifecycle.sha256_bytes(second)
+    # Foreign tampering even with marker is still rejected.
+    runtime.desktop_plugin.write_bytes(b"// foreign tamper\n")
+    with pytest.raises(lifecycle.LifecycleError, match="changed after its ownership receipt"):
+        lifecycle.deploy_desktop_plugin(
+            runtime, first, lifecycle.sha256_bytes(first), "0.1.0-r3", runtime.install_dir / "backups" / "b3"
+        )
