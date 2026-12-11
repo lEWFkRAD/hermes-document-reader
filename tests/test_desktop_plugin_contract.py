@@ -2,12 +2,32 @@ from pathlib import Path
 import re
 
 
-PLUGIN = (
-    Path(__file__).resolve().parents[1]
-    / "desktop-plugin"
-    / "document-reader"
-    / "plugin.js"
-)
+ROOT = Path(__file__).resolve().parents[1]
+PLUGIN = ROOT / "desktop" / "plugin.js"
+LEGACY_PLUGIN = ROOT / "desktop-plugin" / "document-reader" / "plugin.js"
+
+
+def test_unified_desktop_entry_and_legacy_mirror_are_identical():
+    assert PLUGIN.is_file()
+    assert LEGACY_PLUGIN.is_file()
+    assert PLUGIN.read_bytes() == LEGACY_PLUGIN.read_bytes()
+
+
+def test_desktop_portal_theme_sdk_i18n_and_dispose_parity():
+    source = PLUGIN.read_text(encoding="utf-8")
+    assert "--theme-primary-foreground" not in source
+    assert "--ui-bg-base" not in source
+    assert re.search(r"#[0-9a-fA-F]{3,8}\b", source) is None
+    assert "var(--portal-surface-card" in source
+    assert "var(--portal-surface-stage" in source
+    assert "var(--portal-stroke-hairline" in source
+    assert "var(--portal-surface-brand" in source
+    assert "height: 100%" in source
+    assert "ctx.i18n?.register(LOCALES, { redesign: REDESIGN_LOCALES })" in source
+    assert "for agent" in source
+    assert "ctx.onDispose(" in source
+    assert "style.remove()" in source
+    assert "Badge," in source and "Button," in source
 
 
 def test_desktop_uses_only_owned_proxy_and_profile_keyed_cache():
