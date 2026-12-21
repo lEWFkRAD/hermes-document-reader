@@ -34,7 +34,7 @@ TOKEN_BYTES = 48
 MAX_CONFIG_BYTES = 64 * 1024
 MAX_WINDOWS_ACL_ARGUMENT_CHARS = 24_000
 MAX_WINDOWS_ACL_OUTPUT_BYTES = 256 * 1024
-WINDOWS_USER_ACL_MASK = 0x12019F
+WINDOWS_USER_ACL_MASK = 0x13019F
 WINDOWS_SYSTEM_ACL_MASK = 0x1F01FF
 WINDOWS_DACL_PRESENT_FLAG = 0x0004
 WINDOWS_DACL_PROTECTED_FLAG = 0x1000
@@ -102,27 +102,32 @@ def _call_time_home() -> Path:
 
 def _call_time_profile_name(home: Path) -> str:
     try:
-        from hermes_cli.profiles import get_active_profile_name
+        from hermes_constants import profile_name_for_home
     except ImportError:
-        if home.parent.name == "profiles" and PROFILE_RE.fullmatch(home.name):
-            return home.name
-        return "default"
-    return str(get_active_profile_name()).strip() or "default"
+        profile_name_for_home = None
+    if profile_name_for_home is not None:
+        resolved = profile_name_for_home(home)
+        if resolved is not None:
+            return str(resolved).strip() or "default"
+        return "custom"
+    canonical_home = _canonical(home)
+    return _infer_profile_name(canonical_home, _default_profile_root(canonical_home))
 
 
 def _normalize_profile_name(value: str) -> str:
+    if not isinstance(value, str):
+        raise ProfileRuntimeError(f"invalid Hermes profile name: {value!r}")
+    normalized = value.strip().lower()
+    if normalized == "default":
+        return "default"
     try:
-        from hermes_cli.profiles import normalize_profile_name, validate_profile_name
+        from hermes_constants import PROFILE_ID_RE
     except ImportError:
-        normalized = str(value).strip().lower()
-        if not PROFILE_RE.fullmatch(normalized):
-            raise ProfileRuntimeError(f"invalid Hermes profile name: {value!r}")
-        return normalized
-    try:
-        normalized = normalize_profile_name(str(value))
-        validate_profile_name(normalized)
-    except (TypeError, ValueError) as exc:
-        raise ProfileRuntimeError(f"invalid Hermes profile name: {value!r}") from exc
+        pattern = PROFILE_RE
+    else:
+        pattern = PROFILE_ID_RE
+    if not pattern.fullmatch(normalized):
+        raise ProfileRuntimeError(f"invalid Hermes profile name: {value!r}")
     return normalized
 
 

@@ -1,12 +1,15 @@
 /** Profile-aware Hermes Desktop and HUD extension for Document Reader. */
 
 import {
+  Badge,
+  Button,
   COMPOSER_AREAS,
   PALETTE_AREA,
   ROUTES_AREA,
   SIDEBAR_NAV_AREA,
   host,
   queryClient,
+  usePluginI18n,
   useQuery,
   useValue,
 } from '@hermes/plugin-sdk'
@@ -23,30 +26,259 @@ const MIME = {
   pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
   tiff: 'image/tiff', bmp: 'image/bmp',
 }
-const hairline = '1px solid var(--ui-stroke-tertiary)'
 
-const S = {
-  root: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, fontSize: 13 },
-  toolbar: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px', borderBottom: hairline, flexWrap: 'wrap' },
-  title: { color: 'var(--ui-text-primary)', fontWeight: 650, maxWidth: '30ch', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  quiet: { color: 'var(--ui-text-quaternary)' },
-  button: { border: 0, borderRadius: 4, background: 'var(--ui-bg-quaternary)', color: 'var(--ui-text-primary)', padding: '5px 10px', cursor: 'pointer', fontSize: 12 },
-  primary: { background: 'var(--ui-accent)', color: 'var(--theme-primary-foreground, #fff)' },
-  meter: { flex: 1, minWidth: 90, height: 2, overflow: 'hidden', background: 'var(--ui-stroke-tertiary)' },
-  queue: { display: 'flex', gap: 6, overflowX: 'auto', padding: '6px 14px', borderBottom: hairline, color: 'var(--ui-text-tertiary)' },
-  pages: { display: 'flex', gap: 4, overflowX: 'auto', padding: '6px 14px', borderBottom: hairline },
-  page: selected => ({ minWidth: 28, padding: '3px 7px', border: 0, borderRadius: 4, cursor: 'pointer', color: selected ? 'var(--ui-text-primary)' : 'var(--ui-text-tertiary)', background: selected ? 'var(--ui-bg-quaternary)' : 'transparent' }),
-  grid: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', minHeight: 0, flex: 1 },
-  pane: { position: 'relative', overflow: 'auto', minWidth: 0 },
-  right: { position: 'relative', overflow: 'auto', minWidth: 0, borderLeft: hairline },
-  label: { position: 'sticky', top: 0, zIndex: 5, padding: '5px 12px', borderBottom: hairline, background: 'var(--ui-bg-primary)', color: 'var(--ui-text-quaternary)', fontSize: 10, letterSpacing: '.08em', textTransform: 'uppercase' },
-  empty: { height: '100%', minHeight: 180, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24, textAlign: 'center' },
-  pre: { margin: 0, padding: 16, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: 'var(--ui-text-secondary)', fontFamily: 'var(--font-mono, Consolas, monospace)', lineHeight: 1.5 },
-  history: { maxHeight: 230, overflowY: 'auto', borderTop: hairline },
-  row: { padding: '8px 14px', borderBottom: hairline },
-  overlay: { position: 'absolute', inset: 8, zIndex: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1.5px dashed var(--ui-accent)', borderRadius: 8, background: 'color-mix(in srgb, var(--ui-bg-primary) 88%, transparent)', color: 'var(--ui-text-primary)', fontWeight: 650, pointerEvents: 'none' },
+const EN = {
+  title: 'Document Reader',
+  navLabel: 'Document Reader',
+  paletteLabel: 'Document Reader: Open',
+  hudAttachLabel: 'Scan with Document Reader',
+  notReady: name => `Document Reader is not ready for profile “${name}”`,
+  notReadyHint: selector => `Run hermes ${selector}document-reader status, then configure, install, or recover as reported.`,
+  loadingReader: 'Loading Document Reader…',
+  identityUnavailable: 'profile identity is unavailable',
+  changedBeforeUpload: 'profile changed before upload',
+  changedDuringUpload: 'profile changed during upload',
+  queuedFor: (count, name) => `${count} document${count === 1 ? '' : 's'} queued for ${name}`,
+  uploadFailed: msg => `Document Reader upload failed: ${msg}`,
+  dropOverlay: 'Drop up to 10 supported documents',
+  dropTitle: 'Drop documents here',
+  dropHint: 'Click or press Enter · PDF, PNG, JPEG, TIFF, or BMP · 100 MiB each · 10 at a time',
+  scanDocuments: 'Scan documents',
+  uploading: 'Uploading…',
+  stop: 'Stop',
+  stoppingDoc: 'Stopping the current document',
+  stopFailed: msg => `Could not stop the document: ${msg}`,
+  finishedFiles: 'Finished files',
+  hideFinished: 'Hide finished',
+  noCompleted: 'No completed documents yet',
+  scannedPage: 'Scanned page',
+  recognizedText: 'Recognized text',
+  recognizedEmpty: 'Recognized text appears here',
+  previewUnavailable: 'Page preview unavailable',
+  loadingPreview: 'Loading page preview…',
+  textUnavailable: 'Recognized text unavailable',
+  loadingText: 'Loading recognized text…',
+  notReadYet: 'Not read yet',
+  reading: 'Reading…',
+  pageError: msg => `Page could not be read: ${msg || 'unknown error'}`,
+  downloadFailed: msg => `Download failed: ${msg}`,
+  downloadKind: kind => `Download ${kind.toUpperCase()}`,
 }
-const OFFSCREEN_INPUT = { position: 'fixed', left: -10000, top: -10000, width: 1, height: 1, opacity: 0, pointerEvents: 'none' }
+
+const REDESIGN_EN = {
+  notReady: name => `Document Reader is not ready for agent “${name}”`,
+  identityUnavailable: 'agent identity is unavailable',
+  changedBeforeUpload: 'agent changed before upload',
+  changedDuringUpload: 'agent changed during upload',
+}
+
+const LOCALES = { en: EN }
+const REDESIGN_LOCALES = { en: REDESIGN_EN }
+
+// Disk plugins are not scanned by Tailwind. Keep all layout and Portal-bridged
+// theme tokens scoped under .hdr-* and cleaned up on ctx.onDispose.
+const CSS = `
+.hdr-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  position: relative;
+  font-size: 13px;
+  color: var(--ui-text-primary);
+  background: var(--portal-page-background, var(--portal-surface-stage, var(--ui-editor-surface-background, var(--ui-bg-primary))));
+}
+.hdr-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--portal-stroke-hairline, var(--ui-stroke-tertiary));
+  flex-wrap: wrap;
+}
+.hdr-title {
+  color: var(--ui-text-primary);
+  font-weight: 600;
+  max-width: 30ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hdr-quiet {
+  color: var(--ui-text-tertiary);
+}
+.hdr-meta {
+  color: var(--ui-text-quaternary);
+  font-size: 12px;
+}
+.hdr-meter {
+  flex: 1;
+  min-width: 90px;
+  height: 3px;
+  border-radius: var(--portal-radius-round, 999px);
+  overflow: hidden;
+  background: var(--portal-stroke-hairline, var(--ui-stroke-tertiary));
+}
+.hdr-meter-fill {
+  height: 100%;
+  background: var(--portal-surface-brand, var(--ui-accent));
+  transition: width 0.3s ease;
+}
+.hdr-queue {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--portal-stroke-hairline, var(--ui-stroke-tertiary));
+  color: var(--ui-text-tertiary);
+  font-size: 12px;
+}
+.hdr-queue-item {
+  padding: 1px 6px;
+  border-radius: var(--portal-radius-chip, 2px);
+  background: var(--portal-surface-control, var(--ui-bg-quaternary));
+  color: var(--ui-text-secondary);
+  white-space: nowrap;
+}
+.hdr-pages {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--portal-stroke-hairline, var(--ui-stroke-tertiary));
+}
+.hdr-page-btn {
+  min-width: 28px;
+}
+.hdr-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+.hdr-pane {
+  position: relative;
+  overflow: auto;
+  min-width: 0;
+}
+.hdr-pane-right {
+  position: relative;
+  overflow: auto;
+  min-width: 0;
+  border-left: 1px solid var(--portal-stroke-hairline, var(--ui-stroke-tertiary));
+}
+.hdr-label {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--portal-stroke-hairline, var(--ui-stroke-tertiary));
+  background: var(--portal-surface-card, var(--ui-bg-card, var(--ui-bg-primary)));
+  color: var(--ui-text-quaternary);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.hdr-empty {
+  height: 100%;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  color: var(--ui-text-secondary);
+}
+.hdr-drop-target {
+  cursor: pointer;
+  border-radius: var(--portal-radius-card, 4px);
+}
+.hdr-drop-target:focus-visible {
+  outline: 2px solid var(--portal-focus-ring-color, var(--ui-accent));
+  outline-offset: -4px;
+}
+.hdr-img {
+  width: 100%;
+  display: block;
+}
+.hdr-pre {
+  margin: 0;
+  padding: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ui-text-secondary);
+  font-family: var(--font-mono, Consolas, monospace);
+  line-height: 1.5;
+}
+.hdr-history {
+  max-height: 230px;
+  overflow-y: auto;
+  border-top: 1px solid var(--portal-stroke-hairline, var(--ui-stroke-tertiary));
+  background: var(--portal-surface-card, var(--ui-bg-card, var(--ui-bg-primary)));
+}
+.hdr-row {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--portal-stroke-hairline, var(--ui-stroke-tertiary));
+}
+.hdr-row-meta {
+  color: var(--ui-text-tertiary);
+  font-size: 12px;
+  margin: 3px 0 6px;
+}
+.hdr-row-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.hdr-overlay {
+  position: absolute;
+  inset: 8px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px dashed var(--portal-surface-brand, var(--ui-accent));
+  border-radius: var(--portal-radius-floating, 8px);
+  background: color-mix(in srgb, var(--portal-surface-stage, var(--ui-editor-surface-background, var(--ui-bg-primary))) 88%, transparent);
+  color: var(--ui-text-primary);
+  font-weight: 600;
+  pointer-events: none;
+}
+`
+
+const OFFSCREEN_INPUT = {
+  position: 'fixed', left: -10000, top: -10000, width: 1, height: 1, opacity: 0, pointerEvents: 'none',
+}
+
+function translateFallback(key, ...args) {
+  const entry = EN[key]
+  if (typeof entry === 'function') return entry(...args)
+  return entry ?? key
+}
+
+function useStrings() {
+  const translated = typeof usePluginI18n === 'function' ? usePluginI18n(ID) : null
+  return React.useCallback((key, ...args) => {
+    if (typeof translated === 'function') {
+      const value = translated(key, ...args)
+      if (value !== key) return value
+    }
+    return translateFallback(key, ...args)
+  }, [translated])
+}
+
+function ctxTranslate(ctx, key, ...args) {
+  if (typeof ctx?.i18n?.t === 'function') {
+    const value = ctx.i18n.t(key, ...args)
+    if (value !== key) return value
+  }
+  return translateFallback(key, ...args)
+}
 
 function extension(name) {
   const match = String(name || '').toLowerCase().match(/\.([a-z0-9]+)$/)
@@ -103,9 +335,9 @@ async function uploadFiles(ctx, input, expected = null) {
   if (!files.length) return 0
   let identity = expected
   if (!validIdentity(identity)) identity = await ctx.rest('/state', { timeoutMs: 5000 })
-  if (!validIdentity(identity)) throw new Error('profile identity is unavailable')
+  if (!validIdentity(identity)) throw new Error(ctxTranslate(ctx, 'identityUnavailable'))
   if (expected?.profile && String(identity.profile) !== String(expected.profile)) {
-    throw new Error('profile changed before upload')
+    throw new Error(ctxTranslate(ctx, 'changedBeforeUpload'))
   }
   const assertion = `expected_profile=${encodeURIComponent(identity.profile)}&expected_fingerprint=${encodeURIComponent(identity.profile_fingerprint)}`
   let accepted = 0
@@ -122,12 +354,14 @@ async function uploadFiles(ctx, input, expected = null) {
     })
     if (!result?.ok) throw new Error(`${file.name}: service did not accept the upload`)
     if (result.profile !== identity.profile || result.profile_fingerprint !== identity.profile_fingerprint) {
-      throw new Error('profile changed during upload')
+      throw new Error(ctxTranslate(ctx, 'changedDuringUpload'))
     }
     accepted += 1
   }
   return accepted
 }
+
+const activePickers = new Set()
 
 function chooseFiles() {
   return new Promise((resolve, reject) => {
@@ -139,6 +373,7 @@ function chooseFiles() {
     let settled = false
     let focusTimer = null
     const cleanup = () => {
+      activePickers.delete(abortPicker)
       if (focusTimer !== null) window.clearTimeout(focusTimer)
       window.removeEventListener('focus', onFocus)
       input.removeEventListener('change', onChange)
@@ -157,6 +392,7 @@ function chooseFiles() {
       cleanup()
       reject(error)
     }
+    const abortPicker = () => finish([])
     const onChange = () => finish([...(input.files || [])])
     const onCancel = () => finish([])
     const onFocus = () => {
@@ -164,6 +400,7 @@ function chooseFiles() {
         if (!input.files?.length) finish([])
       }, 400)
     }
+    activePickers.add(abortPicker)
     input.addEventListener('change', onChange)
     input.addEventListener('cancel', onCancel)
     window.addEventListener('focus', onFocus)
@@ -229,23 +466,25 @@ function decodeBase64(value) {
 }
 
 function PageImage({ ctx, profile, jobId, page }) {
+  const t = useStrings()
   const asset = useAsset(ctx, profile, jobId, `page_${page}.jpg`)
-  if (asset.isError) return jsx('div', { style: S.empty, children: 'Page preview unavailable' })
-  if (!asset.data?.data) return jsx('div', { style: S.empty, children: 'Loading page preview…' })
+  if (asset.isError) return jsx('div', { className: 'hdr-empty', children: t('previewUnavailable') })
+  if (!asset.data?.data) return jsx('div', { className: 'hdr-empty', children: t('loadingPreview') })
   const src = `data:${asset.data.content_type};base64,${asset.data.data}`
-  return jsx('img', { src, alt: `Page ${page}`, style: { width: '100%', display: 'block' } })
+  return jsx('img', { src, alt: `Page ${page}`, className: 'hdr-img' })
 }
 
 function PageText({ ctx, profile, job, page }) {
+  const t = useStrings()
   const pageState = job?.pages?.[page - 1]
   const asset = useAsset(ctx, profile, job?.id, pageState?.state === 'done' ? `page_${page}.html` : '')
-  if (pageState?.state === 'working') return jsx('pre', { style: S.pre, children: job.partial || 'Reading…' })
-  if (pageState?.state === 'error') return jsx('div', { style: S.empty, children: `Page could not be read: ${pageState.error || 'unknown error'}` })
-  if (pageState?.state !== 'done') return jsx('div', { style: S.empty, children: 'Not read yet' })
-  if (asset.isError) return jsx('div', { style: S.empty, children: 'Recognized text unavailable' })
-  if (!asset.data?.html) return jsx('div', { style: S.empty, children: 'Loading recognized text…' })
+  if (pageState?.state === 'working') return jsx('pre', { className: 'hdr-pre', children: job.partial || t('reading') })
+  if (pageState?.state === 'error') return jsx('div', { className: 'hdr-empty', children: t('pageError', pageState.error) })
+  if (pageState?.state !== 'done') return jsx('div', { className: 'hdr-empty', children: t('notReadYet') })
+  if (asset.isError) return jsx('div', { className: 'hdr-empty', children: t('textUnavailable') })
+  if (!asset.data?.html) return jsx('div', { className: 'hdr-empty', children: t('loadingText') })
   const parsed = new DOMParser().parseFromString(asset.data.html, 'text/html')
-  return jsx('pre', { style: S.pre, children: parsed.body.textContent || '' })
+  return jsx('pre', { className: 'hdr-pre', children: parsed.body.textContent || '' })
 }
 
 async function downloadAsset(ctx, jobId, filename) {
@@ -262,14 +501,16 @@ async function downloadAsset(ctx, jobId, filename) {
       anchor.click()
       anchor.remove()
     } finally {
-      window.setTimeout(() => URL.revokeObjectURL(url), 0)
+      const schedule = typeof ctx?.setTimeout === 'function' ? ctx.setTimeout : window.setTimeout
+      schedule(() => URL.revokeObjectURL(url), 0)
     }
   } catch (error) {
-    host.notify({ kind: 'error', message: `Download failed: ${error?.message || error}` })
+    host.notify({ kind: 'error', message: ctxTranslate(ctx, 'downloadFailed', error?.message || error) })
   }
 }
 
 function Reader({ ctx }) {
+  const t = useStrings()
   const profile = useProfileReset()
   const query = useReaderState(ctx, profile)
   const [selected, setSelected] = React.useState(null)
@@ -306,15 +547,15 @@ function Reader({ ctx }) {
         profile,
         profile_fingerprint: query.data?.profile_fingerprint,
       })
-      if (count) host.notify({ kind: 'info', message: `${count} document${count === 1 ? '' : 's'} queued for ${profile}` })
+      if (count) host.notify({ kind: 'info', message: t('queuedFor', count, profile) })
       await query.refetch()
     } catch (error) {
-      host.notify({ kind: 'error', message: `Document Reader upload failed: ${error?.message || error}` })
+      host.notify({ kind: 'error', message: t('uploadFailed', error?.message || error) })
     } finally {
       inFlight.current = false
       setUploading(false)
     }
-  }, [ctx, profile, query])
+  }, [ctx, profile, query, t])
 
   const onDragEnter = event => {
     if (!isFileDrag(event)) return
@@ -338,12 +579,15 @@ function Reader({ ctx }) {
 
   if (query.isError) {
     const selector = profile === 'default' ? '' : `-p ${profile} `
-    return jsxs('div', { style: { ...S.root, ...S.empty }, children: [
-      jsx('strong', { children: `Document Reader is not ready for profile “${profile}”` }),
-      jsx('span', { style: S.quiet, children: `Run hermes ${selector}document-reader status, then configure, install, or recover as reported.` }),
-    ] })
+    return jsxs('div', {
+      className: 'hdr-root h-full hdr-empty',
+      children: [
+        jsx('strong', { children: t('notReady', profile) }),
+        jsx('span', { className: 'hdr-quiet', children: t('notReadyHint', selector) }),
+      ],
+    })
   }
-  if (!state) return jsx('div', { style: { ...S.root, ...S.empty }, children: 'Loading Document Reader…' })
+  if (!state) return jsx('div', { className: 'hdr-root h-full hdr-empty', children: t('loadingReader') })
 
   const shown = selected ?? (job ? Math.max(1, job.state === 'finished' ? job.total : job.current || 1) : 0)
   const progress = job?.total ? `${Math.min(100, (100 * job.done) / job.total)}%` : '0%'
@@ -353,69 +597,151 @@ function Reader({ ctx }) {
   const cancel = async () => {
     try {
       await ctx.rest('/cancel', { method: 'POST', timeoutMs: 5000 })
-      host.notify({ kind: 'info', message: 'Stopping the current document' })
+      host.notify({ kind: 'info', message: t('stoppingDoc') })
     } catch (error) {
-      host.notify({ kind: 'error', message: `Could not stop the document: ${error?.message || error}` })
+      host.notify({ kind: 'error', message: t('stopFailed', error?.message || error) })
     }
   }
 
-  const history = historyOpen ? jsx('div', { style: S.history, children: (state.history || []).length
-    ? state.history.map(item => jsxs('div', { style: S.row, children: [
-        jsx('div', { style: S.title, children: item.name }),
-        jsx('div', { style: { ...S.quiet, margin: '3px 0 6px' }, children: `${item.when} · ${item.pages} page${item.pages === 1 ? '' : 's'} · ${Math.round(item.secs)}s` }),
-        jsxs('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' }, children: [
-          ...Object.entries(item.files || {}).map(([kind, name]) => jsx('button', { type: 'button', style: S.button, onClick: () => void downloadAsset(ctx, item.id, name), children: `Download ${kind.toUpperCase()}` }, `${kind}:${name}`)),
-        ] }),
-      ] }, item.id))
-    : jsx('div', { style: S.row, children: 'No completed documents yet' }) }) : null
+  const history = historyOpen ? jsx('div', {
+    className: 'hdr-history',
+    children: (state.history || []).length
+      ? state.history.map(item => jsxs('div', {
+          className: 'hdr-row',
+          children: [
+            jsx('div', { className: 'hdr-title', children: item.name }),
+            jsx('div', {
+              className: 'hdr-row-meta',
+              children: `${item.when} · ${item.pages} page${item.pages === 1 ? '' : 's'} · ${Math.round(item.secs)}s`,
+            }),
+            jsxs('div', {
+              className: 'hdr-row-actions',
+              children: Object.entries(item.files || {}).map(([kind, name]) => jsx(Button, {
+                type: 'button',
+                variant: 'secondary',
+                size: 'xs',
+                onClick: () => void downloadAsset(ctx, item.id, name),
+                children: t('downloadKind', kind),
+              }, `${kind}:${name}`)),
+            }),
+          ],
+        }, item.id))
+      : jsx('div', { className: 'hdr-row hdr-quiet', children: t('noCompleted') }),
+  }) : null
 
   return jsxs('div', {
-    style: S.root,
+    className: 'hdr-root h-full',
     onDragEnterCapture: onDragEnter,
     onDragOverCapture: onDragOver,
     onDragLeaveCapture: onDragLeave,
     onDropCapture: onDrop,
     children: [
-      dragging ? jsx('div', { style: S.overlay, children: 'Drop up to 10 supported documents' }) : null,
-      jsxs('div', { style: S.toolbar, children: [
-        jsx('span', { style: S.title, children: job?.current_file || 'Document Reader' }),
-        jsx('span', { style: S.quiet, children: `${profile} · ${humanJobState(job?.state)}` }),
-        jsx('div', { style: S.meter, children: jsx('div', { style: { width: progress, height: '100%', background: 'var(--ui-accent)', transition: 'width .3s' } }) }),
-        jsx('button', { type: 'button', style: { ...S.button, ...S.primary }, disabled: uploading, onClick: () => openFileInput(inputRef.current), children: uploading ? 'Uploading…' : 'Scan documents' }),
-        job && !['finished', 'finished_with_errors', 'failed', 'cancelled', 'quarantined'].includes(job.state)
-          ? jsx('button', { type: 'button', style: S.button, onClick: () => void cancel(), children: 'Stop' }) : null,
-        jsx('button', { type: 'button', style: S.button, onClick: () => setHistoryOpen(value => !value), children: historyOpen ? 'Hide finished' : 'Finished files' }),
-        jsx('input', { ref: inputRef, type: 'file', accept: ACCEPT, multiple: true, style: OFFSCREEN_INPUT, tabIndex: -1, onChange: event => {
-          const files = [...(event.target.files || [])]; event.target.value = ''; if (files.length) void send(files)
-        } }),
-      ] }),
-      jsx('div', { style: S.queue, children: [
-        jsx('strong', { children: `Queue · ${active ? '1 active' : 'clear'} · ${queue.length} waiting` }),
-        ...queue.slice(0, 12).map((item, index) => jsx('span', { children: item.name }, `${index}:${item.name}`)),
-        queue.length > 12 ? jsx('span', { children: `+${queue.length - 12} more` }) : null,
-      ] }),
-      job ? jsx('div', { style: S.pages, children: (job.pages || []).map(page => jsx('button', { type: 'button', style: S.page(page.n === shown), onClick: () => setSelected(page.n), children: String(page.n) }, page.n)) }) : null,
-      jsxs('div', { style: S.grid, children: [
-        jsxs('div', { style: S.pane, children: [
-          jsx('div', { style: S.label, children: `Scanned page${shown ? ` · ${shown}` : ''}` }),
-          job && shown ? jsx(PageImage, { ctx, profile, jobId: job.id, page: shown }) : jsxs('div', {
-            style: { ...S.empty, cursor: 'pointer' },
-            role: 'button',
-            tabIndex: 0,
-            onClick: () => openFileInput(inputRef.current),
-            onKeyDown: event => {
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault(); openFileInput(inputRef.current)
-              }
-            },
-            children: [jsx('strong', { children: 'Drop documents here' }), jsx('span', { style: S.quiet, children: 'Click or press Enter · PDF, PNG, JPEG, TIFF, or BMP · 100 MiB each · 10 at a time' })],
+      dragging ? jsx('div', { className: 'hdr-overlay', children: t('dropOverlay') }) : null,
+      jsxs('div', {
+        className: 'hdr-toolbar',
+        children: [
+          jsx('span', { className: 'hdr-title', children: job?.current_file || t('title') }),
+          jsx('span', { className: 'hdr-meta', children: `${profile} · ${humanJobState(job?.state)}` }),
+          jsx('div', {
+            className: 'hdr-meter',
+            children: jsx('div', { className: 'hdr-meter-fill', style: { width: progress } }),
           }),
-        ] }),
-        jsxs('div', { style: S.right, children: [
-          jsx('div', { style: S.label, children: `Recognized text${shown ? ` · ${shown}` : ''}` }),
-          job && shown ? jsx(PageText, { ctx, profile, job, page: shown }) : jsx('div', { style: S.empty, children: 'Recognized text appears here' }),
-        ] }),
-      ] }),
+          jsx(Button, {
+            type: 'button',
+            variant: 'default',
+            size: 'sm',
+            disabled: uploading,
+            onClick: () => openFileInput(inputRef.current),
+            children: uploading ? t('uploading') : t('scanDocuments'),
+          }),
+          active
+            ? jsx(Button, {
+                type: 'button',
+                variant: 'secondary',
+                size: 'sm',
+                onClick: () => void cancel(),
+                children: t('stop'),
+              })
+            : null,
+          jsx(Button, {
+            type: 'button',
+            variant: 'secondary',
+            size: 'sm',
+            onClick: () => setHistoryOpen(value => !value),
+            children: historyOpen ? t('hideFinished') : t('finishedFiles'),
+          }),
+          jsx('input', {
+            ref: inputRef,
+            type: 'file',
+            accept: ACCEPT,
+            multiple: true,
+            style: OFFSCREEN_INPUT,
+            tabIndex: -1,
+            onChange: event => {
+              const files = [...(event.target.files || [])]; event.target.value = ''; if (files.length) void send(files)
+            },
+          }),
+        ],
+      }),
+      jsxs('div', {
+        className: 'hdr-queue',
+        children: [
+          jsx(Badge, {
+            variant: active ? 'default' : 'secondary',
+            children: `Queue · ${active ? '1 active' : 'clear'} · ${queue.length} waiting`,
+          }),
+          ...queue.slice(0, 12).map((item, index) => jsx('span', { className: 'hdr-queue-item', children: item.name }, `${index}:${item.name}`)),
+          queue.length > 12 ? jsx('span', { className: 'hdr-quiet', children: `+${queue.length - 12} more` }) : null,
+        ],
+      }),
+      job ? jsx('div', {
+        className: 'hdr-pages',
+        children: (job.pages || []).map(page => jsx(Button, {
+          type: 'button',
+          variant: page.n === shown ? 'secondary' : 'ghost',
+          size: 'xs',
+          className: 'hdr-page-btn',
+          onClick: () => setSelected(page.n),
+          children: String(page.n),
+        }, page.n)),
+      }) : null,
+      jsxs('div', {
+        className: 'hdr-grid',
+        children: [
+          jsxs('div', {
+            className: 'hdr-pane',
+            children: [
+              jsx('div', { className: 'hdr-label', children: `${t('scannedPage')}${shown ? ` · ${shown}` : ''}` }),
+              job && shown
+                ? jsx(PageImage, { ctx, profile, jobId: job.id, page: shown })
+                : jsxs('div', {
+                    className: 'hdr-empty hdr-drop-target',
+                    role: 'button',
+                    tabIndex: 0,
+                    onClick: () => openFileInput(inputRef.current),
+                    onKeyDown: event => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault(); openFileInput(inputRef.current)
+                      }
+                    },
+                    children: [
+                      jsx('strong', { children: t('dropTitle') }),
+                      jsx('span', { className: 'hdr-quiet', children: t('dropHint') }),
+                    ],
+                  }),
+            ],
+          }),
+          jsxs('div', {
+            className: 'hdr-pane-right',
+            children: [
+              jsx('div', { className: 'hdr-label', children: `${t('recognizedText')}${shown ? ` · ${shown}` : ''}` }),
+              job && shown
+                ? jsx(PageText, { ctx, profile, job, page: shown })
+                : jsx('div', { className: 'hdr-empty hdr-quiet', children: t('recognizedEmpty') }),
+            ],
+          }),
+        ],
+      }),
       history,
     ],
   })
@@ -428,6 +754,16 @@ export default {
   description: `Profile-scoped Document Reader (${VERSION}) with Desktop and HUD uploads`,
   defaultEnabled: false,
   register(ctx) {
+    ctx.i18n?.register(LOCALES, { redesign: REDESIGN_LOCALES })
+    const style = document.createElement('style')
+    style.dataset.hermesPlugin = ID
+    style.textContent = CSS
+    document.head.appendChild(style)
+    ctx.onDispose(() => {
+      style.remove()
+      for (const abort of [...activePickers]) abort()
+      activePickers.clear()
+    })
     ctx.register({ id: 'page', area: ROUTES_AREA, data: { path: '/document-reader' }, render: () => jsx(Reader, { ctx }) })
     ctx.register({ id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: '/document-reader', label: 'Document Reader', codicon: 'file-pdf' } })
     ctx.register({ id: 'open', area: PALETTE_AREA, data: { id: 'document-reader.open', label: 'Document Reader: Open', keywords: ['ocr', 'scan', 'pdf', 'document'], run: () => host.navigate('/document-reader') } })

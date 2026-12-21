@@ -51,18 +51,28 @@ try {
         throw 'all scheduled task paths must be absolute'
     }
     $expectedArguments = '-B -I -S -u "' + $entryPath + '" --config "' + $configFile + '"'
-    $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $currentUser = $currentIdentity.Name
+    $currentSid = $currentIdentity.User.Value
     $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     $matches = $false
     if ($null -ne $task) {
         $actions = @($task.Actions)
+        $taskUser = [string]$task.Principal.UserId
+        $userIdMatches = (
+            [string]::Equals($taskUser, $currentUser, [StringComparison]::OrdinalIgnoreCase) -or
+            [string]::Equals($taskUser, $currentSid, [StringComparison]::OrdinalIgnoreCase) -or
+            ($taskUser.Length -gt 0 -and
+             $taskUser.IndexOf('\') -lt 0 -and
+             $currentUser.EndsWith('\' + $taskUser, [StringComparison]::OrdinalIgnoreCase))
+        )
         $matches = (
             $actions.Count -eq 1 -and
             [string]::Equals([IO.Path]::GetFullPath($actions[0].Execute), $pythonPath, [StringComparison]::OrdinalIgnoreCase) -and
             [string]::Equals([string]$actions[0].Arguments, $expectedArguments, [StringComparison]::Ordinal) -and
             -not [string]::IsNullOrWhiteSpace([string]$actions[0].WorkingDirectory) -and
             [string]::Equals([IO.Path]::GetFullPath($actions[0].WorkingDirectory), $workingPath, [StringComparison]::OrdinalIgnoreCase) -and
-            [string]::Equals([string]$task.Principal.UserId, $currentUser, [StringComparison]::OrdinalIgnoreCase) -and
+            $userIdMatches -and
             [string]$task.Principal.RunLevel -eq 'Limited'
         )
     }

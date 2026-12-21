@@ -166,6 +166,7 @@ function smokePluginSyntax(pluginPath) {
     execFileSync("tar", ["-xf", pluginPath, "-C", temporary], { stdio: "pipe" });
     for (const relativePath of [
       "dashboard/dist/index.js",
+      "desktop/plugin.js",
       "desktop-plugin/document-reader/plugin.js",
     ]) {
       execFileSync(process.execPath, ["--check", path.join(temporary, relativePath)], {
@@ -228,6 +229,7 @@ export function smokeReleaseArtifacts({
     "__init__.py",
     "plugin.yaml",
     "LICENSE",
+    "desktop/plugin.js",
     "desktop-plugin/document-reader/plugin.js",
     "install/locks/windows-cpython-311-x86_64.txt",
     "install/locks/windows-cpython-314-x86_64.txt",
@@ -260,8 +262,11 @@ export function smokeReleaseArtifacts({
   assert.equal(dashboardManifest.name, "document-reader");
   assert.equal(dashboardManifest.entry, "dist/index.js");
   assert.equal(dashboardManifest.api, "plugin_api.py");
+  const desktopPlugin = archiveText(pluginPath, "desktop/plugin.js");
   const pluginRuntime = archiveText(pluginPath, "desktop-plugin/document-reader/plugin.js");
+  assert.equal(desktopVersion(desktopPlugin), releaseVersion);
   assert.equal(desktopVersion(pluginRuntime), releaseVersion);
+  assert.equal(desktopPlugin, pluginRuntime, "desktop/plugin.js and legacy desktop-plugin mirror must match");
   const profileRuntime = archiveText(pluginPath, "profile_runtime.py");
   const serviceRuntime = archiveText(pluginPath, "service/ocr_service.py");
   assert.equal(pythonConstant(profileRuntime, "PLUGIN_VERSION"), releaseVersion);

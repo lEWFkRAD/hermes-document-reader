@@ -21,6 +21,7 @@ import struct
 import subprocess
 import sys
 import sysconfig
+import textwrap
 import time
 import venv
 from contextlib import contextmanager
@@ -92,7 +93,7 @@ RELEASE_FILES = (
     "install/profile_service.py",
     "install/service-requirements.txt",
 ) + LOCK_FILES
-DESKTOP_RELEASE_FILE = "desktop-plugin/document-reader/plugin.js"
+DESKTOP_RELEASE_FILE = "desktop/plugin.js"
 RELEASE_SOURCE_FILES = RELEASE_FILES + (DESKTOP_RELEASE_FILE,)
 MAX_RELEASE_SOURCE_FILE_BYTES = 32 * 1024 * 1024
 MAX_RELEASE_SOURCE_BYTES = 64 * 1024 * 1024
@@ -755,49 +756,56 @@ def _isolated_subprocess_env() -> dict[str, str]:
     return value
 
 
-PRIVATE_RUNTIME_RUNNER_SCRIPT = r'''
-import os, runpy, stat, sys
-from pathlib import Path
-if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
-    raise SystemExit("private runtime runner requires -B -I -S")
-if len(sys.argv) < 4 or sys.argv[2] not in {"module", "code"}:
-    raise SystemExit("invalid private runtime operation")
-runtime_root = Path(sys.argv[1]).resolve(strict=True)
-configuration = runtime_root / "pyvenv.cfg"
-if os.name == "nt":
-    expected_executable = runtime_root / "Scripts" / "python.exe"
-    library_root = runtime_root / "Lib"
-else:
-    expected_executable = runtime_root / "bin" / "python"
-    library_root = runtime_root / "lib" / ("python%d.%d" % sys.version_info[:2])
-site_packages = library_root / "site-packages"
-reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-for candidate in (runtime_root, library_root, site_packages):
-    info = os.lstat(candidate)
-    if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & reparse:
-        raise SystemExit("private runtime contains a link/reparse directory")
-for candidate in (expected_executable, configuration):
-    info = os.lstat(candidate)
-    if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & reparse:
-        raise SystemExit("private runtime identity is invalid")
-if not os.path.samefile(expected_executable, sys.executable):
-    raise SystemExit("private runtime interpreter is not owned by the expected environment")
-if configuration.stat().st_size > 16 * 1024:
-    raise SystemExit("private runtime pyvenv configuration is oversized")
-if "include-system-site-packages = false" not in configuration.read_text(
-    encoding="utf-8", errors="strict"
-).casefold():
-    raise SystemExit("private runtime does not disable system site packages")
-sys.path.append(str(site_packages))
-mode, payload, arguments = sys.argv[2], sys.argv[3], sys.argv[4:]
-if mode == "module":
-    sys.argv = [payload, *arguments]
-    runpy.run_module(payload, run_name="__main__", alter_sys=False)
-else:
-    if arguments:
-        raise SystemExit("private runtime code operation does not accept arguments")
-    exec(compile(payload, "<document-reader-private-probe>", "exec"), {"__name__": "__main__"})
+PRIVATE_RUNTIME_PRELUDE_SCRIPT = r'''
+def _bootstrap_private_runtime():
+    import os, stat, sys
+    from pathlib import Path
+    if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
+        raise SystemExit("private runtime runner requires -B -I -S")
+    if len(sys.argv) < 2:
+        raise SystemExit("invalid private runtime operation")
+    runtime_root = Path(sys.argv[1]).resolve(strict=True)
+    configuration = runtime_root / "pyvenv.cfg"
+    if os.name == "nt":
+        expected_executable = runtime_root / "Scripts" / "python.exe"
+        library_root = runtime_root / "Lib"
+    else:
+        expected_executable = runtime_root / "bin" / "python"
+        library_root = runtime_root / "lib" / ("python%d.%d" % sys.version_info[:2])
+    site_packages = library_root / "site-packages"
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    for candidate in (runtime_root, library_root, site_packages):
+        info = os.lstat(candidate)
+        if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & reparse:
+            raise SystemExit("private runtime contains a link/reparse directory")
+    for candidate in (expected_executable, configuration):
+        info = os.lstat(candidate)
+        if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & reparse:
+            raise SystemExit("private runtime identity is invalid")
+    if not os.path.samefile(expected_executable, sys.executable):
+        raise SystemExit("private runtime interpreter is not owned by the expected environment")
+    if configuration.stat().st_size > 16 * 1024:
+        raise SystemExit("private runtime pyvenv configuration is oversized")
+    if "include-system-site-packages = false" not in configuration.read_text(
+        encoding="utf-8", errors="strict"
+    ).casefold():
+        raise SystemExit("private runtime does not disable system site packages")
+    sys.path.append(str(site_packages))
+_bootstrap_private_runtime()
+del _bootstrap_private_runtime
 '''
+
+PRIVATE_RUNTIME_MODULE_RUNNER_SCRIPT = (
+    PRIVATE_RUNTIME_PRELUDE_SCRIPT
+    + r'''
+import runpy, sys
+if len(sys.argv) < 3:
+    raise SystemExit("invalid private runtime operation")
+payload, arguments = sys.argv[2], sys.argv[3:]
+sys.argv = [payload, *arguments]
+runpy.run_module(payload, run_name="__main__", alter_sys=False)
+'''
+)
 
 
 BOOTSTRAP_PIP_RUNNER_SCRIPT = r'''
@@ -898,19 +906,30 @@ def _private_runtime_command(
             or getattr(info, "st_file_attributes", 0) & reparse
         ):
             raise LifecycleError("private runtime identity is invalid")
-    mode = "module" if module is not None else "code"
-    payload = module if module is not None else str(code)
+    extra_args = [str(item) for item in arguments]
+    if module is not None:
+        return [
+            str(python),
+            "-B",
+            "-I",
+            "-S",
+            "-c",
+            PRIVATE_RUNTIME_MODULE_RUNNER_SCRIPT,
+            str(runtime_root),
+            module,
+            *extra_args,
+        ]
+    if extra_args:
+        raise LifecycleError("private runtime code operation does not accept arguments")
+    body = textwrap.dedent(str(code)).lstrip("\n")
     return [
         str(python),
         "-B",
         "-I",
         "-S",
         "-c",
-        PRIVATE_RUNTIME_RUNNER_SCRIPT,
+        PRIVATE_RUNTIME_PRELUDE_SCRIPT + "\n" + body,
         str(runtime_root),
-        mode,
-        str(payload),
-        *[str(item) for item in arguments],
     ]
 
 
@@ -2180,6 +2199,15 @@ def _validate_desktop_receipt(runtime: ProfileRuntime, receipt: Mapping[str, Any
     return dict(receipt)
 
 
+def _desktop_package_synced(runtime: ProfileRuntime, current_sha: str, expected_sha: str) -> bool:
+    marker = runtime.desktop_dir / ".hermes-package.json"
+    return (
+        current_sha == expected_sha
+        and marker.is_file()
+        and not marker.is_symlink()
+    )
+
+
 def deploy_desktop_plugin(
     runtime: ProfileRuntime,
     data: bytes,
@@ -2202,7 +2230,10 @@ def deploy_desktop_plugin(
                 raise LifecycleError(
                     "desktop-plugin/document-reader is unowned; refusing to overwrite foreign bytes"
                 )
-        elif current_sha != prior_receipt["installed_sha256"]:
+        elif (
+            current_sha != prior_receipt["installed_sha256"]
+            and not _desktop_package_synced(runtime, current_sha, source_sha)
+        ):
             raise LifecycleError("installed desktop plugin changed after its ownership receipt")
         previous_plugin = _backup_file(runtime.desktop_plugin, backup_dir, "desktop-plugin.js")
     if runtime.desktop_receipt.exists():
@@ -2929,6 +2960,11 @@ class LifecycleManager:
             previous_desktop = _validate_desktop_receipt(
                 runtime, read_bounded_json(runtime.desktop_receipt)
             )
+            current_desktop_sha = (
+                sha256_file(runtime.desktop_plugin)
+                if runtime.desktop_plugin.is_file() and not runtime.desktop_plugin.is_symlink()
+                else None
+            )
             if (
                 previous_deployment["release_id"] != previous_config["release_id"]
                 or previous_deployment["service_config_sha256"]
@@ -2937,10 +2973,13 @@ class LifecycleManager:
                 != previous_desktop["installed_sha256"]
                 or previous_desktop["release_id"]
                 != previous_deployment["release_id"]
-                or runtime.desktop_plugin.is_symlink()
-                or not runtime.desktop_plugin.is_file()
-                or sha256_file(runtime.desktop_plugin)
-                != previous_deployment["desktop_sha256"]
+                or current_desktop_sha is None
+                or (
+                    current_desktop_sha != previous_deployment["desktop_sha256"]
+                    and not _desktop_package_synced(
+                        runtime, current_desktop_sha, release.desktop_sha256
+                    )
+                )
             ):
                 raise LifecycleError(
                     "existing deployment authority is inconsistent; refusing update"

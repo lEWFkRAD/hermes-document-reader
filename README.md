@@ -51,8 +51,10 @@ history or process arguments. Omit `-p work` for the default profile. Repeat
 the complete sequence for every additional profile that should run Document
 Reader.
 
-After the first lifecycle installation, enable the Document Reader entry in
-Hermes Desktop if it is disabled, then reload Desktop plugins. Do not run
+After the first lifecycle installation, Hermes Desktop 1.0+ auto-discovers the
+unified package entry at `desktop/plugin.js` (with `desktop-plugin/document-reader/plugin.js`
+kept synchronized for profile-scoped deployment). Enable the Document Reader entry
+in Hermes Desktop if it is disabled, then reload Desktop plugins. Do not run
 `service/install-autostart.ps1`, `service/ocr_service.py`, or a hand-written
 scheduled task; those paths bypass the supported ownership checks.
 

@@ -35,6 +35,7 @@ async function metadataFixture({
   changelog = `# Changelog\n\n## [${VERSION}] - Unreleased\n`,
 } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "document-reader-metadata-"));
+  await fs.mkdir(path.join(root, "desktop"), { recursive: true });
   await fs.mkdir(path.join(root, "desktop-plugin", "document-reader"), { recursive: true });
   await fs.mkdir(path.join(root, "dashboard"), { recursive: true });
   await fs.mkdir(path.join(root, "service"), { recursive: true });
@@ -50,6 +51,7 @@ async function metadataFixture({
   if (dashboard !== null) {
     await fs.writeFile(path.join(root, "dashboard", "manifest.json"), `${JSON.stringify(dashboard)}\n`);
   }
+  await fs.writeFile(path.join(root, "desktop", "plugin.js"), desktop);
   await fs.writeFile(
     path.join(root, "desktop-plugin", "document-reader", "plugin.js"),
     desktop,
@@ -333,6 +335,7 @@ test("installable plugin allowlist is explicit, complete, and excludes repositor
     "dashboard/manifest.json",
     "dashboard/plugin_api.py",
     "desktop-plugin/document-reader/plugin.js",
+    "desktop/plugin.js",
     "engine/grm_ocr.py",
     "engine_config.py",
     "install/locks/windows-cpython-311-x86_64.txt",
