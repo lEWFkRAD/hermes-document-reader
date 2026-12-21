@@ -397,10 +397,16 @@ def smoke_archive(archive: Path, version: str, repository_root: Path) -> None:
         if str(manifest.get("version", "")) != version:
             raise SmokeError("plugin.yaml version does not match the archive version")
 
-        if _desktop_version(
-            bundle.read("desktop-plugin/document-reader/plugin.js")
-        ) != version:
+        desktop_canonical = bundle.read("desktop/plugin.js")
+        desktop_legacy = bundle.read("desktop-plugin/document-reader/plugin.js")
+        if _desktop_version(desktop_canonical) != version:
+            raise SmokeError("desktop/plugin.js version does not match the archive version")
+        if _desktop_version(desktop_legacy) != version:
             raise SmokeError("desktop plugin version does not match the archive version")
+        if desktop_canonical != desktop_legacy:
+            raise SmokeError(
+                "desktop/plugin.js and desktop-plugin/document-reader/plugin.js must match"
+            )
 
         profile_runtime = bundle.read("profile_runtime.py")
         service_runtime = bundle.read("service/ocr_service.py")

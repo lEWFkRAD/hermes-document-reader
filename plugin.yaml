@@ -4,5 +4,9 @@ version: 0.1.0
 description: "Profile-scoped document OCR for Hermes Desktop and HUD, with a guarded per-profile Windows service."
 author: "lEWFkRAD"
 kind: standalone
+requires_hermes: ">=0.20.0"
 platforms:
   - windows
+python_dependencies:
+  - "fastapi>=0.104.0,<1"
+  - "python-multipart>=0.0.9,<1"

@@ -161,8 +161,7 @@ def default_hermes_home() -> Path:
         pass
     if os.name == "nt":
         base = os.environ.get("LOCALAPPDATA", "").strip()
-        if base:
-            return Path(base) / "hermes"
+        return (Path(base) if base else Path.home() / "AppData" / "Local") / "hermes"
     return Path.home() / ".hermes"
 
 

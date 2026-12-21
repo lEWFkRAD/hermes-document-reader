@@ -111,12 +111,22 @@ export function verifyReleaseMetadata({ root = process.cwd(), tag = "" } = {}) {
     fail("dashboard/manifest.json api must be plugin_api.py");
   }
 
-  const desktop = read(root, "desktop-plugin/document-reader/plugin.js");
+  const desktop = read(root, "desktop/plugin.js");
   const pluginRuntimeVersion = desktopVersion(desktop);
   if (!pluginRuntimeVersion) {
     fail(
+      "desktop/plugin.js must export a literal version or a version constant",
+    );
+  }
+  const legacyDesktop = read(root, "desktop-plugin/document-reader/plugin.js");
+  const legacyDesktopVersion = desktopVersion(legacyDesktop);
+  if (!legacyDesktopVersion) {
+    fail(
       "desktop-plugin/document-reader/plugin.js must export a literal version or a version constant",
     );
+  }
+  if (desktop !== legacyDesktop) {
+    fail("desktop/plugin.js and desktop-plugin/document-reader/plugin.js must stay byte-identical");
   }
 
   const profileRuntime = read(root, "profile_runtime.py");
@@ -142,7 +152,8 @@ export function verifyReleaseMetadata({ root = process.cwd(), tag = "" } = {}) {
     "package-lock.json root package": lockRootVersion,
     "plugin.yaml": pluginManifestVersion,
     "dashboard/manifest.json": dashboardVersion,
-    "desktop-plugin/document-reader/plugin.js": pluginRuntimeVersion,
+    "desktop/plugin.js": pluginRuntimeVersion,
+    "desktop-plugin/document-reader/plugin.js": legacyDesktopVersion,
     "profile_runtime.py": profileRuntimeVersion,
     "service/ocr_service.py": serviceRuntimeVersion,
   };

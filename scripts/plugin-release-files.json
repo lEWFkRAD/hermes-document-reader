@@ -9,6 +9,7 @@
     "dashboard/manifest.json",
     "dashboard/plugin_api.py",
     "desktop-plugin/document-reader/plugin.js",
+    "desktop/plugin.js",
     "engine/grm_ocr.py",
     "engine_config.py",
     "install/locks/windows-cpython-311-x86_64.txt",
